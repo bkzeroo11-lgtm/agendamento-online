@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Painel | Navalha de Ouro</title>
+<style>
+:root{color-scheme:dark;--ink:#0d0c0a;--panel:#171512;--line:#2c2823;--bone:#f2ead9;--muted:#a39a88;--brass:#c9a050;--ok:#25d366;--bad:#e77a6c}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--ink);color:var(--bone);padding:24px 18px 60px;min-height:100vh}
+main{max-width:820px;margin:0 auto}
+h1{font-family:Georgia,serif;font-weight:400;font-size:32px;margin-bottom:18px}
+h1 i{color:var(--brass)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
+input{height:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--bone);padding:0 14px;font-size:15px}
+input:focus{outline:2px solid var(--brass);outline-offset:2px}
+button{height:46px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--bone);font-weight:700;font-size:14px;cursor:pointer}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.brass{background:var(--brass);color:var(--ink);border-color:var(--brass)}
+button.ok{border-color:var(--ok);color:var(--ok)}
+button.bad{border-color:var(--bad);color:var(--bad)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:12px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}
+.card .hora{font-family:Georgia,serif;font-size:26px;color:var(--brass)}
+.card .det{font-size:14px;color:var(--muted);margin-top:2px}
+.card .det b{color:var(--bone)}
+.tag{display:inline-block;font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);margin-top:6px}
+.tag.pago{color:var(--ok);border-color:var(--ok)}
+.tag.final{color:var(--bone)}
+.acoes{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.msg{font-size:14px;min-height:20px;margin:8px 0 14px;color:var(--muted)}
+.msg.err{color:var(--bad)}
+.vazio{color:var(--muted);padding:30px 0}
+@media(max-width:600px){.card{grid-template-columns:1fr}.acoes{justify-content:flex-start}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Painel <i>da barbearia</i></h1>
+
+  <div id="login">
+    <div class="row">
+      <input type="password" id="senha" placeholder="Senha do painel" autocomplete="current-password">
+      <button class="brass" id="entrar" type="button">Entrar</button>
+    </div>
+  </div>
+
+  <p class="msg" id="msg"></p>
+
+  <div id="painel" hidden>
+    <div class="row">
+      <input type="date" id="dia">
+      <button id="atualizar" type="button">Atualizar</button>
+    </div>
+    <div id="lista"></div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let senha = '';
+const STATUS = {
+  aguardando_pagamento: 'aguardando pagamento',
+  pago: 'pago',
+  concluido: 'compareceu',
+  nao_compareceu_reembolsado: 'não compareceu (70% devolvido)',
+  cancelado_reembolsado: 'cancelado (100% devolvido)',
+  cancelado_sem_reembolso: 'cancelado sem reembolso',
+  cancelado: 'cancelado',
+  reembolsado_conflito: 'horário conflitou (devolvido)',
+  reembolsado_cancelado: 'cancelado antes do pagamento (devolvido)'
+};
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'x-admin-password': senha, ...(opts.headers || {}) } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Erro ao falar com o servidor');
+  return j;
+}
+
+function hojeSP() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }); }
+function setMsg(t, err) { $('msg').textContent = t || ''; $('msg').className = 'msg' + (err ? ' err' : ''); }
+
+function passou(b) {
+  return Date.now() >= Date.parse(`${b.date}T${b.time}:00-03:00`);
+}
+
+async function carregar() {
+  setMsg('');
+  const dia = $('dia').value;
+  try {
+    const { bookings } = await api('/api/admin/bookings?date=' + dia);
+    const lista = $('lista');
+    lista.innerHTML = '';
+    if (!bookings.length) { lista.innerHTML = '<p class="vazio">Nenhum agendamento neste dia.</p>'; return; }
+    bookings.forEach(b => lista.appendChild(cartao(b)));
+  } catch (e) { setMsg(e.message, true); }
+}
+
+function cartao(b) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const esquerda = document.createElement('div');
+  const hora = document.createElement('div'); hora.className = 'hora'; hora.textContent = b.time;
+  const det = document.createElement('div'); det.className = 'det';
+  det.innerHTML = '';
+  const nome = document.createElement('b'); nome.textContent = b.nome;
+  det.append(nome, document.createTextNode(' · ' + b.servico + ' · R$ ' + b.preco));
+  const tel = document.createElement('div'); tel.className = 'det'; tel.textContent = b.telefone.replace(/^(\d{2})(\d+)/, '($1) $2');
+  const tag = document.createElement('span'); tag.className = 'tag' + (b.status === 'pago' ? ' pago' : ' final'); tag.textContent = STATUS[b.status] || b.status;
+  esquerda.append(hora, det, tel, tag);
+  card.appendChild(esquerda);
+
+  if (b.status === 'pago') {
+    const acoes = document.createElement('div'); acoes.className = 'acoes';
+    const ok = document.createElement('button'); ok.className = 'ok'; ok.textContent = 'Compareceu';
+    const falta = document.createElement('button'); falta.className = 'bad'; falta.textContent = 'Não compareceu';
+    falta.disabled = !passou(b);
+    falta.title = falta.disabled ? 'Disponível depois do horário' : '';
+    ok.onclick = () => marcar(b.id, 'compareceu', ok, falta);
+    falta.onclick = () => {
+      if (confirm('Marcar falta? O cliente recebe 70% de volta. Os 30% ficam com a barbearia.')) marcar(b.id, 'nao_compareceu', ok, falta);
+    };
+    acoes.append(ok, falta);
+    card.appendChild(acoes);
+  }
+  return card;
+}
+
+async function marcar(id, acao, b1, b2) {
+  b1.disabled = b2.disabled = true;
+  try {
+    const r = await api('/api/admin/acao', { method: 'POST', body: JSON.stringify({ id, acao }) });
+    setMsg(acao === 'nao_compareceu' ? 'Falta marcada. Devolvidos R$ ' + r.reembolsado.toFixed(2).replace('.', ',') + ' ao cliente.' : 'Marcado como compareceu.');
+    carregar();
+  } catch (e) {
+    setMsg(e.message, true);
+    b1.disabled = false; b2.disabled = false;
+  }
+}
+
+$('entrar').onclick = async () => {
+  senha = $('senha').value;
+  $('dia').value = hojeSP();
+  try {
+    await api('/api/admin/bookings?date=' + $('dia').value);
+    $('login').hidden = true;
+    $('painel').hidden = false;
+    carregar();
+  } catch (e) { setMsg(e.message === 'Senha incorreta' ? 'Senha incorreta' : e.message, true); }
+};
+$('senha').addEventListener('keydown', e => { if (e.key === 'Enter') $('entrar').click(); });
+$('atualizar').onclick = carregar;
+$('dia').addEventListener('change', carregar);
+</script>
+</body>
+</html>
